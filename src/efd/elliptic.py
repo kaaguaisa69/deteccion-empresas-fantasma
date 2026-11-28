@@ -21,19 +21,21 @@ import numpy as np
 import torch
 import torch.nn.functional as functional
 from torch import nn
-from torch_geometric.nn import GATConv
+from torch_geometric.nn import GATConv, SAGEConv
 from torch_geometric.utils import subgraph
 
 from efd.models.neural import (
     configure_determinism,
     fit_standardizer,
     resolve_device,
+    signed_log1p,
     train_full_batch,
 )
 
 TRAIN_LAST_STEP = 34
 VALIDATION_FIRST_STEP = 30
 UNKNOWN = 2
+LOCAL_FEATURES = 93
 
 
 @dataclass
@@ -65,8 +67,15 @@ class EllipticSplit:
     test: GraphPart
 
 
-def load_elliptic(root: str | Path) -> EllipticData:
+def select_local(x: torch.Tensor) -> torch.Tensor:
+    """Las 93 primeras columnas de ``x`` (variables locales; las 72 restantes son agregadas de vecinos)."""
+    return x[:, :LOCAL_FEATURES]
+
+
+def load_elliptic(root: str | Path, local_only: bool = True) -> EllipticData:
     """Lee Elliptic con ``EllipticBitcoinDataset`` (lo descarga en ``root`` si falta) y el paso de tiempo.
+
+    Con ``local_only`` (por defecto) ``x`` conserva solo las 93 variables locales.
 
     El paso de tiempo está en la columna 1 de ``raw/elliptic_txs_features.csv``, en el mismo orden de nodos
     que usa PyG.
@@ -79,7 +88,12 @@ def load_elliptic(root: str | Path) -> EllipticData:
     steps = pd.read_csv(root / "raw" / "elliptic_txs_features.csv", header=None, usecols=[1])[1].to_numpy()
     if steps.shape[0] != data.num_nodes:
         raise ValueError("El número de pasos de tiempo no coincide con el número de nodos de Elliptic.")
-    return EllipticData(data.x, data.edge_index, data.y.numpy(), steps.astype(np.int64))
+    return EllipticData(
+        select_local(data.x) if local_only else data.x,
+        data.edge_index,
+        data.y.numpy(),
+        steps.astype(np.int64),
+    )
 
 
 def _induced(data: EllipticData, nodes: np.ndarray) -> tuple[torch.Tensor, torch.Tensor, np.ndarray]:
@@ -115,42 +129,71 @@ def temporal_split(data: EllipticData) -> EllipticSplit:
     return EllipticSplit(train, test)
 
 
-class HomogeneousGAT(nn.Module):
-    """GAT homogéneo: proyección lineal, ``num_layers`` capas ``GATConv`` (``concat=True``, sin lazos propios)
-    con término raíz lineal, ELU y dropout, y una capa lineal que produce el logit de cada nodo.
+class HomogeneousGNN(nn.Module):
+    """GNN homogéneo: proyección lineal, ``num_layers`` capas convolucionales con dropout y una capa lineal
+    que produce el logit de cada nodo.
 
-    La dimensión oculta es ``heads × hidden_channels``, como en el GAT heterogéneo del proyecto.
+    ``conv="sage"``: ``SAGEConv`` (media) + ReLU, dimensión oculta ``heads × hidden_channels``.
+    ``conv="gat"``: ``GATConv`` (``concat=True``, sin lazos propios) con término raíz lineal + ELU; la
+    dimensión oculta es ``heads × hidden_channels``, como en el GAT heterogéneo del proyecto.
     """
 
     def __init__(
-        self, in_channels: int, hidden_channels: int, heads: int, num_layers: int, dropout: float
+        self,
+        conv: str,
+        in_channels: int,
+        hidden_channels: int,
+        heads: int,
+        num_layers: int,
+        dropout: float,
     ) -> None:
         super().__init__()
+        if conv not in ("sage", "gat"):
+            raise ValueError(f"conv debe ser 'sage' o 'gat', no {conv!r}.")
+        self.conv_type = conv
         self.dropout = dropout
         dim = hidden_channels * heads
         self.projection = nn.Linear(in_channels, dim)
-        self.convs = nn.ModuleList(
-            [
-                GATConv(dim, hidden_channels, heads=heads, concat=True, add_self_loops=False)
-                for _ in range(num_layers)
-            ]
-        )
-        self.roots = nn.ModuleList([nn.Linear(dim, dim, bias=False) for _ in range(num_layers)])
+        if conv == "gat":
+            self.convs = nn.ModuleList(
+                [
+                    GATConv(dim, hidden_channels, heads=heads, concat=True, add_self_loops=False)
+                    for _ in range(num_layers)
+                ]
+            )
+            self.roots = nn.ModuleList([nn.Linear(dim, dim, bias=False) for _ in range(num_layers)])
+        else:
+            self.convs = nn.ModuleList([SAGEConv(dim, dim, aggr="mean") for _ in range(num_layers)])
         self.output = nn.Linear(dim, 1)
 
     def forward(self, x: torch.Tensor, edge_index: torch.Tensor) -> torch.Tensor:
         """Logit de cada nodo, forma ``(n_nodos,)``."""
         h = self.projection(x)
-        for conv, root in zip(self.convs, self.roots, strict=True):
-            h = functional.dropout(functional.elu(conv(h, edge_index) + root(h)), self.dropout, self.training)
+        if self.conv_type == "gat":
+            for conv, root in zip(self.convs, self.roots, strict=True):
+                h = functional.dropout(
+                    functional.elu(conv(h, edge_index) + root(h)), self.dropout, self.training
+                )
+        else:
+            for conv in self.convs:
+                h = functional.dropout(functional.relu(conv(h, edge_index)), self.dropout, self.training)
         return self.output(h).squeeze(-1)
+
+
+class HomogeneousGAT(HomogeneousGNN):
+    """Alias de compatibilidad: ``HomogeneousGNN`` con ``conv="gat"``."""
+
+    def __init__(
+        self, in_channels: int, hidden_channels: int, heads: int, num_layers: int, dropout: float
+    ) -> None:
+        super().__init__("gat", in_channels, hidden_channels, heads, num_layers, dropout)
 
 
 @dataclass
 class EllipticFit:
     """Resultado del ajuste: red, estandarizador, historial y época elegida."""
 
-    network: HomogeneousGAT
+    network: HomogeneousGNN
     mean: np.ndarray
     std: np.ndarray
     history: list[dict[str, float]]
@@ -158,9 +201,10 @@ class EllipticFit:
     device: torch.device
 
 
-def fit_gat(
+def fit_gnn(
     split: EllipticSplit,
     seed: int,
+    conv: str = "gat",
     hidden_channels: int = 8,
     heads: int = 4,
     num_layers: int = 2,
@@ -171,14 +215,15 @@ def fit_gat(
     patience: int = 20,
     device: str = "cpu",
 ) -> EllipticFit:
-    """Entrena el GAT con el grafo de entrenamiento (pérdida en los pasos 1–29, parada en los 30–34)."""
+    """Entrena el GNN (``sage`` o ``gat``) con el grafo de entrenamiento (pérdida en los pasos 1–29, parada en los 30–34)."""
     dev = resolve_device(device)
     configure_determinism(seed, dev)
     train = split.train
     assert train.val_idx is not None
-    mean, std = fit_standardizer(train.x.numpy(), train.idx)
-    x = torch.as_tensor((train.x.numpy() - mean) / std, dtype=torch.float32)
-    network = HomogeneousGAT(x.shape[1], hidden_channels, heads, num_layers, dropout).to(dev)
+    raw = signed_log1p(train.x.numpy())
+    mean, std = fit_standardizer(raw, train.idx)
+    x = torch.as_tensor((raw - mean) / std, dtype=torch.float32)
+    network = HomogeneousGNN(conv, x.shape[1], hidden_channels, heads, num_layers, dropout).to(dev)
     x, edge_index = x.to(dev), train.edge_index.to(dev)
     history, best_epoch = train_full_batch(
         network,
@@ -195,10 +240,17 @@ def fit_gat(
     return EllipticFit(network, mean, std, history, best_epoch, dev)
 
 
+def fit_gat(split: EllipticSplit, seed: int, *args, **kwargs) -> EllipticFit:
+    """Alias de compatibilidad: ``fit_gnn`` con ``conv="gat"``."""
+    return fit_gnn(split, seed, "gat", *args, **kwargs)
+
+
 def predict_test(fit: EllipticFit, split: EllipticSplit) -> np.ndarray:
     """Probabilidad de ilícita de los nodos etiquetados de prueba, con el grafo de prueba inducido."""
     test = split.test
-    x = torch.as_tensor((test.x.numpy() - fit.mean) / fit.std, dtype=torch.float32).to(fit.device)
+    x = torch.as_tensor((signed_log1p(test.x.numpy()) - fit.mean) / fit.std, dtype=torch.float32).to(
+        fit.device
+    )
     fit.network.eval()
     with torch.no_grad():
         logits = fit.network(x, test.edge_index.to(fit.device))

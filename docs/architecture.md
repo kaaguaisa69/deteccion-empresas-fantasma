@@ -175,6 +175,17 @@ favor de G3.
 **Limitación:** las 15 mediciones no son independientes porque las particiones comparten datos de
 entrenamiento (Demšar, 2006); los valores p son orientativos. El informe se escribe en `results/analisis/`.
 
+## Validación externa en Elliptic
+
+`python -m efd.elliptic_experiment --model <etiqueta> --device cpu|cuda` corre un modelo por semilla (42, 43, 44) con
+partición temporal inductiva estricta (93 variables locales; G2 añade 8 estructurales) y escribe
+`results/elliptic/runs/<modelo>/seed_<semilla>.json`. `python -m efd.elliptic_analysis` lee las 21 corridas (se detiene
+si falta alguna o si los modelos no comparten semillas y pasos válidos), arma la matriz de AUC-PR por paso de prueba
+(solo pasos con ilícitos, promedio de semillas) y aplica `analyze` con `expected_best_g1=None`: Friedman y tres Wilcoxon
+bilaterales con Holm (mejor G3 contra mejor G1, mejor G2 y MLP G1). Es descriptivo: sin hipótesis ni umbral; el informe
+dice si la conclusión del escenario sintético se mantiene, da el F1 y el AUC-PR de los pasos 35–42 y 43–49, y declara la
+limitación (15 pasos no independientes, Demšar 2006; posible caída tras el paso 43). Salida: `results/elliptic/analisis_elliptic.{md,json}`.
+
 ## Simplicidad
 
 - Sin bases de datos ni servicios externos: los datos se generan y se guardan en `data/`; los resultados,

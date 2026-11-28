@@ -7,8 +7,11 @@ import torch
 from efd.elliptic import (
     EllipticData,
     HomogeneousGAT,
+    HomogeneousGNN,
     fit_gat,
+    fit_gnn,
     predict_test,
+    select_local,
     temporal_split,
 )
 from efd.evaluation.metrics import auc_pr
@@ -52,27 +55,44 @@ def test_cross_step_edge_stops_the_protocol() -> None:
         temporal_split(synthetic(cross_step_edge=True))
 
 
-def test_gat_learns_and_is_deterministic_on_cpu() -> None:
+@pytest.mark.parametrize("conv", ["sage", "gat"])
+def test_gnn_learns_and_is_deterministic_on_cpu(conv: str) -> None:
     split = temporal_split(synthetic())
     params = {"hidden_channels": 4, "heads": 2, "epochs": 40, "patience": 10}
-    first = fit_gat(split, seed=1, **params)
-    again = fit_gat(split, seed=1, **params)
+    first = fit_gnn(split, seed=1, conv=conv, **params)
+    again = fit_gnn(split, seed=1, conv=conv, **params)
     scores = predict_test(first, split)
     assert np.array_equal(scores, predict_test(again, split))
     assert auc_pr(split.test.y[split.test.idx], scores) > 0.8
     assert 1 <= first.best_epoch <= len(first.history) <= 40
 
 
-def test_test_graph_does_not_influence_the_fit() -> None:
+@pytest.mark.parametrize("conv", ["sage", "gat"])
+def test_test_graph_does_not_influence_the_fit(conv: str) -> None:
     data = synthetic()
     changed = EllipticData(data.x.clone(), data.edge_index, data.y.copy(), data.time_step)
     changed.x[data.time_step > 34] += 10.0
-    params = {"hidden_channels": 4, "heads": 2, "epochs": 15, "patience": 15}
-    first = fit_gat(temporal_split(data), seed=1, **params)
-    other = fit_gat(temporal_split(changed), seed=1, **params)
+    params = {"conv": conv, "hidden_channels": 4, "heads": 2, "epochs": 15, "patience": 15}
+    first = fit_gnn(temporal_split(data), seed=1, **params)
+    other = fit_gnn(temporal_split(changed), seed=1, **params)
     assert first.history == other.history
 
 
-def test_model_shape() -> None:
-    out = HomogeneousGAT(6, 4, 2, 2, 0.1)(torch.randn(10, 6), torch.tensor([[0, 1], [1, 2]]))
+def test_select_local_keeps_first_93_columns() -> None:
+    x = torch.randn(7, 165)
+    local = select_local(x)
+    assert local.shape == (7, 93)
+    assert torch.equal(local, x[:, :93])
+
+
+def test_fit_gat_alias_matches_fit_gnn() -> None:
+    split = temporal_split(synthetic())
+    params = {"hidden_channels": 4, "heads": 2, "epochs": 5, "patience": 5}
+    assert fit_gat(split, seed=1, **params).history == fit_gnn(split, seed=1, conv="gat", **params).history
+
+
+@pytest.mark.parametrize("conv", ["sage", "gat"])
+def test_model_shape(conv: str) -> None:
+    out = HomogeneousGNN(conv, 6, 4, 2, 2, 0.1)(torch.randn(10, 6), torch.tensor([[0, 1], [1, 2]]))
     assert out.shape == (10,)
+    assert HomogeneousGAT(6, 4, 2, 2, 0.1)(torch.randn(10, 6), torch.tensor([[0, 1], [1, 2]])).shape == (10,)

@@ -106,11 +106,13 @@ def _best(group: tuple[str, ...], means: dict[str, float]) -> str:
     return max(group, key=lambda label: means[label])
 
 
-def analyze(scores: np.ndarray, labels: list[str]) -> dict[str, Any]:
+def analyze(
+    scores: np.ndarray, labels: list[str], expected_best_g1: str | None = EXPECTED_BEST_G1
+) -> dict[str, Any]:
     """Calcula Friedman, las tres Wilcoxon con Holm y la decisión de H1.
 
     Raises:
-        ValueError: si el mejor modelo G1 no es XGBoost G1.
+        ValueError: si ``expected_best_g1`` no es ``None`` y el mejor modelo G1 es otro.
     """
     scores = np.asarray(scores, dtype=float)
     column = {label: scores[:, i] for i, label in enumerate(labels)}
@@ -126,8 +128,8 @@ def analyze(scores: np.ndarray, labels: list[str]) -> dict[str, Any]:
     }
 
     best_g1, best_g2, best_g3 = _best(G1, means), _best(G2, means), _best(G3, means)
-    if best_g1 != EXPECTED_BEST_G1:
-        raise ValueError(f"El mejor G1 es {best_g1} y debía ser {EXPECTED_BEST_G1}; el análisis se detiene.")
+    if expected_best_g1 is not None and best_g1 != expected_best_g1:
+        raise ValueError(f"El mejor G1 es {best_g1} y debía ser {expected_best_g1}; el análisis se detiene.")
 
     friedman_significant = fried["p_value"] < ALPHA
     pairs = [

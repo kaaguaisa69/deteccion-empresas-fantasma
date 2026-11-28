@@ -14,7 +14,7 @@ from pathlib import Path
 
 import torch
 
-from efd.elliptic import fit_gat, load_elliptic, predict_test, temporal_split
+from efd.elliptic import fit_gnn, load_elliptic, predict_test, temporal_split
 from efd.evaluation.metrics import auc_pr
 
 
@@ -51,7 +51,9 @@ def main() -> None:
         torch.cuda.reset_peak_memory_stats()
     started = time.perf_counter()
     try:
-        fit = fit_gat(split, args.seed, args.hidden, args.heads, dropout=args.dropout, device=args.device)
+        fit = fit_gnn(
+            split, args.seed, "gat", args.hidden, args.heads, dropout=args.dropout, device=args.device
+        )
         if args.device == "cuda":
             torch.cuda.synchronize()
     except torch.OutOfMemoryError as error:
