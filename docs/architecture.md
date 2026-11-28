@@ -120,6 +120,24 @@ predicciones de prueba de todos los pliegues juntas: por pliegue hay pocas fanta
 tendría un máximo artificialmente bajo para `k` grandes. La justificación detallada está en
 [features_design.md](features_design.md).
 
+## Explicabilidad y evaluación técnica de H3
+
+`efd.explainability` tiene dos explicadores registrados: `ShapExplainer` (`TreeExplainer` sobre XGBoost G1 y G2,
+resumen en `shap_run.py`) y `GNNExplainerAdapter` (`torch_geometric.explain` sobre un envoltorio de `HeteroGNN`
+que devuelve el logit de los `taxpayer`; máscara de aristas por tipo, fijada a 0 fuera del grafo de cómputo del
+nodo, de `num_layers` saltos). Ninguno entra en el flujo de `python -m efd.experiments`.
+
+`h3_technical.py` evalúa la exactitud de GNNExplainer sobre las alertas del GAT G3 (combinación 0, pliegue 0,
+semilla 42, umbral `max_f1` en validación). Para cada alerta verdadera de patrón `ring`, `chain` o
+`shared_representative` (hasta 20 por patrón, `default_rng(42)`), `true_pattern_edges` marca las aristas del
+subgrafo que pertenecen al patrón y `edge_auc` mide el AUC de la máscara contra ellas, promediado sobre las
+semillas del explicador (42, 43, 44). Criterio técnico: media de AUC por alerta mayor o igual que 0,70 y Wilcoxon
+contra 0,5 con p menor que 0,05 y media a favor. Se informan sin entrar en el criterio la fidelidad (`fidelity+`
+y `fidelity-` con las 10 aristas principales, sobre la probabilidad de la clase predicha, quitando aristas con
+`ClassProbability`), la estabilidad (Jaccard de las 10 aristas principales entre semillas del explicador sobre un
+mismo modelo) y las alertas excluidas por no tener aristas verdaderas o negativas. Las partes puras se prueban con
+un grafo sintético; la corrida real (`python -m efd.explainability.h3_technical`) escribe `results/h3/`.
+
 ## Trazabilidad
 
 Cada ejecución crea `results/runs/<AAAAMMDD-HHMMSS>_<experimento>/` (`src/efd/experiments/run_record.py`)
