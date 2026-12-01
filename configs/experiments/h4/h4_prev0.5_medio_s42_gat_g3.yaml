@@ -1,0 +1,44 @@
+experiment:
+  name: h4_prev0.5_medio_s42_gat_g3
+  scenario: data/synthetic/prev0.5_medio_s42
+  feature_set: G1
+  seeds:
+  - 42
+  - 43
+  - 44
+model:
+  name: gat
+  params:
+    num_layers: 2
+    lr: 0.005
+    weight_decay: 0.0005
+    epochs: 200
+    patience: 20
+    num_threads: 6
+    heads: 4
+    hidden_channels: 8
+    dropout: 0.3
+    device: cuda
+features:
+  transactional:
+    round_multiple: 100
+splits:
+  n_splits: 5
+  val_size: 0.2
+threshold:
+  strategy: max_f1
+evaluation:
+  metrics:
+  - auc_pr
+  - auc_roc
+  - f1
+  - precision
+  - recall
+  - fpr
+  precision_at_k:
+  - 100
+  - 200
+  - 400
+  subpopulations:
+    sin_p1:
+    - isolated_emitter

@@ -1,0 +1,260 @@
+seed: 42
+output_root: data/synthetic
+period:
+  start: 2025-01-01
+  end: 2025-12-31
+population:
+  n_taxpayers: 40000
+  prevalence: 0.01
+  taxpayer_types:
+    sociedad: 0.25
+    persona_natural: 0.75
+  sizes_by_type:
+    sociedad:
+      micro: 0.55
+      pequena: 0.25
+      mediana: 0.13
+      grande: 0.07
+    persona_natural:
+      micro: 0.93
+      pequena: 0.06
+      mediana: 0.01
+      grande: 0.0
+  sectors:
+    comercio: 0.35
+    servicios_profesionales: 0.15
+    otros_servicios: 0.12
+    manufactura: 0.1
+    transporte: 0.1
+    agricultura: 0.08
+    alojamiento_comidas: 0.06
+    construccion: 0.04
+  provinces:
+    Guayas: 0.25
+    Pichincha: 0.24
+    Manabí: 0.07
+    Azuay: 0.06
+    El Oro: 0.04
+    Los Ríos: 0.04
+    Tungurahua: 0.04
+    Imbabura: 0.03
+    Loja: 0.03
+    Chimborazo: 0.03
+    Santo Domingo de los Tsáchilas: 0.03
+    Cotopaxi: 0.02
+    Esmeraldas: 0.02
+    Santa Elena: 0.02
+    Cañar: 0.015
+    Sucumbíos: 0.01
+    Orellana: 0.01
+    Carchi: 0.01
+    Bolívar: 0.01
+    Napo: 0.005
+    Pastaza: 0.005
+    Morona Santiago: 0.005
+    Zamora Chinchipe: 0.005
+    Galápagos: 0.005
+  mean_age_years: 8
+  max_age_years: 40
+  in_period_fraction: 0.08
+  legit_group_fraction: 0.1
+  legit_group_size:
+  - 2
+  - 5
+shells:
+  provinces:
+    Guayas: 0.4
+    Pichincha: 0.25
+    El Oro: 0.15
+    Manabí: 0.05
+    Los Ríos: 0.04
+    Azuay: 0.03
+    Santo Domingo de los Tsáchilas: 0.03
+    Santa Elena: 0.03
+    Esmeraldas: 0.02
+  sectors:
+    comercio: 0.4
+    servicios_profesionales: 0.25
+    construccion: 0.15
+    transporte: 0.1
+    manufactura: 0.1
+  sizes:
+    micro: 0.85
+    pequena: 0.15
+  earliest_start: 2023-01-01
+  min_active_days: 90
+  legit_profile_patterns:
+  - ring
+  - chain
+  - shared_representative
+  reactivated_fraction: 0.5
+  purchase_ratio_quantiles:
+  - 0.1
+  - 0.9
+market:
+  invoices_per_taxpayer: 50
+  extra_suppliers_mean:
+    micro: 1.5
+    pequena: 3
+    mediana: 6
+    grande: 12
+  attractiveness:
+    micro: 1
+    pequena: 2
+    mediana: 4
+    grande: 8
+  uniform_choice_probability: 0.3
+  purchase_weight:
+    micro: 1
+    pequena: 3
+    mediana: 10
+    grande: 30
+  relation_intensity_sigma: 1.0
+  sector_matrix:
+    agricultura:
+      comercio: 0.5
+      manufactura: 0.2
+      transporte: 0.15
+      agricultura: 0.1
+      servicios_profesionales: 0.05
+    manufactura:
+      manufactura: 0.3
+      comercio: 0.3
+      agricultura: 0.15
+      transporte: 0.15
+      servicios_profesionales: 0.1
+    construccion:
+      manufactura: 0.4
+      comercio: 0.4
+      transporte: 0.1
+      servicios_profesionales: 0.1
+    comercio:
+      manufactura: 0.4
+      comercio: 0.35
+      agricultura: 0.1
+      transporte: 0.1
+      servicios_profesionales: 0.05
+    transporte:
+      comercio: 0.5
+      manufactura: 0.2
+      servicios_profesionales: 0.15
+      otros_servicios: 0.15
+    alojamiento_comidas:
+      comercio: 0.45
+      agricultura: 0.25
+      manufactura: 0.2
+      otros_servicios: 0.1
+    servicios_profesionales:
+      comercio: 0.4
+      servicios_profesionales: 0.3
+      otros_servicios: 0.2
+      transporte: 0.1
+    otros_servicios:
+      comercio: 0.5
+      servicios_profesionales: 0.2
+      otros_servicios: 0.2
+      manufactura: 0.1
+  amount_log_mean:
+    micro: 5.0
+    pequena: 6.0
+    mediana: 7.0
+    grande: 8.0
+  amount_log_sigma: 1.0
+  round_amount_fraction: 0.05
+  round_multiples:
+  - 100
+  - 500
+  - 1000
+  vat_rate: 0.15
+  zero_rated_fraction: 0.25
+  monthly_seasonality:
+  - 0.9
+  - 0.85
+  - 0.95
+  - 0.95
+  - 1.0
+  - 0.95
+  - 1.0
+  - 1.0
+  - 0.95
+  - 1.0
+  - 1.05
+  - 1.4
+  reciprocity_fraction: 0.05
+  group_trade_probability: 0.5
+  cycles_per_1000: 2
+  cycle_length:
+  - 3
+  - 6
+patterns:
+  isolated_emitter:
+    proportion: 0.4
+    life_months:
+    - 3
+    - 9
+    beneficiaries:
+    - 10
+    - 40
+    invoices_per_beneficiary:
+    - 1
+    - 3
+    amount_log_mean: 8.0
+    amount_log_sigma: 0.8
+    round_multiples:
+    - 100
+    - 500
+    - 1000
+  ring:
+    proportion: 0.2
+    group_size:
+    - 3
+    - 6
+    rounds:
+    - 4
+    - 12
+    amount_surcharge: 0.2
+    amount_jitter: 0.05
+    beneficiaries_per_member:
+    - 1
+    - 3
+    invoices_per_beneficiary:
+    - 1
+    - 2
+  chain:
+    proportion: 0.2
+    hops:
+    - 2
+    - 4
+    operations:
+    - 3
+    - 10
+    amount_surcharge: 0.2
+    margin: 0.03
+    max_gap_days: 5
+  shared_representative:
+    proportion: 0.2
+    group_size:
+    - 3
+    - 5
+    shared_beneficiaries:
+    - 5
+    - 15
+    beneficiaries_per_member:
+    - 2
+    - 5
+    invoices_per_beneficiary:
+    - 1
+    - 3
+    suppliers_per_member:
+    - 1
+    - 3
+    invoices_per_supplier:
+    - 1
+    - 3
+    amount_surcharge: 0.2
+camouflage:
+  level: bajo
+  levels:
+    bajo: 0.1
+    medio: 0.3
+    alto: 0.5
