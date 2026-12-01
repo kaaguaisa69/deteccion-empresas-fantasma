@@ -93,6 +93,12 @@ def test_analyze_stops_if_best_g1_is_not_xgboost():
         analyze(make_matrix(bases, 0.01), LABELS)
 
 
+def test_analyze_accepts_other_best_g1_when_not_expected():
+    bases = {**STRONG, "RF G1": 0.60}
+    result = analyze(make_matrix(bases, 0.01), LABELS, expected_best_g1=None)
+    assert result["best"]["G1"] == "RF G1"
+
+
 def test_h1_holds_and_report_has_required_parts():
     result = analyze(make_matrix(STRONG, 0.01), LABELS)
     assert result["h1"]["holds"]
