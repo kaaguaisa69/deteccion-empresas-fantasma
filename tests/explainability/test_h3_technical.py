@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -255,3 +256,47 @@ def test_run_h3_technical_smoke_on_cpu(written_dir: Path, tmp_path: Path) -> Non
     alerts = pd.read_parquet(tmp_path / "alertas.parquet")
     assert {"node_id", "pattern", "is_true", "auc", "jaccard", "top_edges"} <= set(alerts.columns)
     assert summary["context"]["explainer_seeds"] == [42, 43, 44]
+
+
+def test_select_extra_false_takes_only_false_alerts_per_fold() -> None:
+    y = np.array([0, 1] * 20)
+    alert_idx = np.arange(40)
+    chosen = h3_technical.select_extra_false(alert_idx, y, fold=1, max_per_fold=5)
+    assert len(chosen) == 5 and (y[chosen] == 0).all() and (np.diff(chosen) > 0).all()
+    again = h3_technical.select_extra_false(alert_idx, y, fold=1, max_per_fold=5)
+    other = h3_technical.select_extra_false(alert_idx, y, fold=2, max_per_fold=5)
+    assert (chosen == again).all() and not (chosen == other).all()
+    expected = np.sort(np.random.default_rng(43).choice(np.arange(0, 40, 2), size=5, replace=False))
+    assert (chosen == expected).all()
+    # Con pocas falsas se toman todas.
+    assert h3_technical.select_extra_false(np.array([0, 1, 2]), y, fold=3, max_per_fold=5).tolist() == [0, 2]
+
+
+def test_run_extra_false_writes_only_material_file(written_dir: Path, tmp_path: Path) -> None:
+    alerts = h3_technical.run_extra_false(tmp_path, written_dir, device="cpu", folds=(1, 2), max_per_fold=2)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["alertas_material.parquet"]
+    read = pd.read_parquet(tmp_path / "alertas_material.parquet")
+    assert list(read.columns) == [*h3_technical.ALERT_COLUMNS, "fold"]
+    assert len(read) == len(alerts) and set(read["fold"]) <= {1, 2}
+    assert (read["pattern"] == "legitimo").all() and not read["is_true"].any()
+    assert read.groupby("fold").size().max() <= 2
+    for raw in read["top_edges"]:
+        assert set(json.loads(raw)) == {"42"}
+
+
+def test_main_extra_false_does_not_run_main_evaluation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*args, **kwargs):
+        raise AssertionError("no debe repetir la evaluación principal")
+
+    seen = {}
+
+    def fake_extra(output, scenario, device):
+        seen.update(output=output, device=device)
+        return pd.DataFrame({"node_id": ["a"]})
+
+    monkeypatch.setattr(h3_technical, "run_h3_technical", fail)
+    monkeypatch.setattr(h3_technical, "run_extra_false", fake_extra)
+    h3_technical.main(["--extra-false", "--output", str(tmp_path), "--device", "cpu"])
+    assert seen == {"output": tmp_path, "device": "cpu"}

@@ -1,7 +1,8 @@
 """Evaluación técnica de H3: exactitud, fidelidad y estabilidad de GNNExplainer sobre las alertas del GAT G3.
 
 Orden: ``python -m efd.explainability.h3_technical [--scenario data/synthetic/prev1_medio_s42]
-[--output results/h3] [--device cuda]``. Escribe ``h3_tecnico.md``, ``h3_tecnico.json`` y ``alertas.parquet``.
+[--output results/h3] [--device cuda] [--extra-false]``. Escribe ``h3_tecnico.md``, ``h3_tecnico.json`` y
+``alertas.parquet``. Con ``--extra-false`` solo escribe ``alertas_material.parquet`` (falsas de las particiones 1 a 4).
 
 Las partes puras (aristas verdaderas, AUC, fidelidad, Jaccard, criterio, informe) no dependen de los datos
 reales y se prueban con grafos sintéticos. El subgrafo evaluado es el grafo de cómputo del nodo
@@ -50,6 +51,21 @@ EXPLAINER_PARAMS = {"epochs": 100, "lr": 0.01}
 PATTERNS = ("ring", "chain", "shared_representative")
 MAX_PER_PATTERN = 20
 MAX_FALSE_ALERTS = 20
+EXTRA_FOLDS = (1, 2, 3, 4)
+MAX_FALSE_PER_FOLD = 8
+ALERT_COLUMNS = (
+    "node_id",
+    "pattern",
+    "is_true",
+    "score",
+    "auc",
+    "auc_by_seed",
+    "excluded",
+    "fidelity_plus",
+    "fidelity_minus",
+    "jaccard",
+    "top_edges",
+)
 TOP_K = 10
 AUC_THRESHOLD = 0.70
 ALPHA = 0.05
@@ -400,6 +416,55 @@ def _sample(candidates: np.ndarray, rng: np.random.Generator, size: int) -> np.n
     return np.sort(rng.choice(candidates, size=size, replace=False))
 
 
+def _fit_and_alerts(
+    config: ExperimentConfig, params: Mapping[str, Any], data: ExperimentData, fold: Any
+) -> tuple[HeteroGNNDetector, float, np.ndarray, dict[int, float]]:
+    """Entrena el GAT en la partición, elige el umbral en validación y devuelve las alertas de prueba.
+
+    Devuelve ``(detector, umbral, posiciones de las alertas, puntuación por posición de prueba)``.
+    """
+    detector = create_detector(config.model_name, seed=SEED, **params)
+    detector.fit(data, fold.train_idx, fold.val_idx)
+    threshold_params = dict(config.threshold)
+    policy = create_threshold_policy(threshold_params.pop("strategy"), **threshold_params)
+    threshold = policy.select(data.y[fold.val_idx], detector.predict_proba(data, fold.val_idx))
+    scores = detector.predict_proba(data, fold.test_idx)
+    alert_idx = fold.test_idx[binarize(scores, threshold) == 1]
+    return (
+        detector,
+        float(threshold),
+        alert_idx,
+        dict(zip(fold.test_idx.tolist(), scores.tolist(), strict=True)),
+    )
+
+
+def _alert_row(
+    detector: HeteroGNNDetector,
+    data: ExperimentData,
+    explainer: GNNExplainerAdapter,
+    patterns: np.ndarray,
+    position: int,
+    is_true: bool,
+    score: float,
+    seeds: Sequence[int] = EXPLAINER_SEEDS,
+) -> dict[str, Any]:
+    """Explica una alerta y la devuelve como fila de la tabla de alertas."""
+    result = evaluate_alert(detector, data, explainer, position, patterns, exact=is_true, seeds=seeds)
+    return {
+        "node_id": str(data.node_ids[position]),
+        "pattern": str(patterns[position]) if is_true else "legitimo",
+        "is_true": is_true,
+        "score": score,
+        "auc": result["auc"],
+        "auc_by_seed": json.dumps(result["auc_by_seed"]),
+        "excluded": result["excluded"],
+        "fidelity_plus": result["fidelity_plus"],
+        "fidelity_minus": result["fidelity_minus"],
+        "jaccard": result["jaccard"],
+        "top_edges": json.dumps(result["top_edges"]),
+    }
+
+
 def run_h3_technical(
     output: Path = DEFAULT_OUTPUT,
     device: str = "cuda",
@@ -417,15 +482,7 @@ def run_h3_technical(
     )
     data, patterns = assembled.data, assembled.patterns
     fold = stratified_folds(data.y, config.n_splits, config.val_size, SEED)[FOLD]
-    detector = create_detector(config.model_name, seed=SEED, **params)
-    detector.fit(data, fold.train_idx, fold.val_idx)
-
-    threshold_params = dict(config.threshold)
-    policy = create_threshold_policy(threshold_params.pop("strategy"), **threshold_params)
-    threshold = policy.select(data.y[fold.val_idx], detector.predict_proba(data, fold.val_idx))
-    scores = detector.predict_proba(data, fold.test_idx)
-    alert_idx = fold.test_idx[binarize(scores, threshold) == 1]
-    score_of = dict(zip(fold.test_idx.tolist(), scores.tolist(), strict=True))
+    detector, threshold, alert_idx, score_of = _fit_and_alerts(config, params, data, fold)
 
     rng = np.random.default_rng(42)
     y = data.y
@@ -437,25 +494,10 @@ def run_h3_technical(
     chosen += [(int(i), False) for i in _sample(false_candidates, rng, max_false)]
 
     explainer = GNNExplainerAdapter(seed=EXPLAINER_SEEDS[0], **EXPLAINER_PARAMS)
-    node_ids = data.node_ids
-    rows = []
-    for position, is_true in chosen:
-        result = evaluate_alert(detector, data, explainer, position, patterns, exact=is_true)
-        rows.append(
-            {
-                "node_id": str(node_ids[position]),
-                "pattern": str(patterns[position]) if is_true else "legitimo",
-                "is_true": is_true,
-                "score": score_of[position],
-                "auc": result["auc"],
-                "auc_by_seed": json.dumps(result["auc_by_seed"]),
-                "excluded": result["excluded"],
-                "fidelity_plus": result["fidelity_plus"],
-                "fidelity_minus": result["fidelity_minus"],
-                "jaccard": result["jaccard"],
-                "top_edges": json.dumps(result["top_edges"]),
-            }
-        )
+    rows = [
+        _alert_row(detector, data, explainer, patterns, position, is_true, score_of[position])
+        for position, is_true in chosen
+    ]
     alerts = pd.DataFrame(rows)
     alerts.to_parquet(output / "alertas.parquet", index=False)
 
@@ -488,12 +530,68 @@ def run_h3_technical(
     return summary
 
 
+def select_extra_false(
+    alert_idx: np.ndarray, y: np.ndarray, fold: int, max_per_fold: int = MAX_FALSE_PER_FOLD
+) -> np.ndarray:
+    """Alertas falsas de una partición: todas si hay ``max_per_fold`` o menos, si no al azar con ``42 + fold``."""
+    alert_idx = np.asarray(alert_idx)
+    candidates = alert_idx[y[alert_idx] == 0]
+    return _sample(candidates, np.random.default_rng(SEED + fold), max_per_fold)
+
+
+def run_extra_false(
+    output: Path = DEFAULT_OUTPUT,
+    scenario: Path = DEFAULT_SCENARIO,
+    device: str = "cuda",
+    folds: Sequence[int] = EXTRA_FOLDS,
+    max_per_fold: int = MAX_FALSE_PER_FOLD,
+) -> pd.DataFrame:
+    """Agrega alertas falsas de otras particiones para el material de los contadores.
+
+    Mismo GAT (combinación 0, semilla 42) entrenado en cada partición, con el umbral ``max_f1`` de su
+    validación; las falsas se explican solo con la semilla 42. Escribe ``alertas_material.parquet`` con el
+    esquema de ``alertas.parquet`` más la columna ``fold``; no toca ``h3_tecnico.*`` ni ``alertas.parquet``.
+    """
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    config = ExperimentConfig.load(CONFIGS_DIR / CONFIG_NAME)
+    params = {**config.model_params, **config.model_grid[COMBINATION], "device": device}
+    assembled = assemble_experiment_data(
+        load_scenario(Path(scenario)), config.feature_set, config.feature_params, SEED, True
+    )
+    data, patterns = assembled.data, assembled.patterns
+    all_folds = stratified_folds(data.y, config.n_splits, config.val_size, SEED)
+    explainer = GNNExplainerAdapter(seed=EXPLAINER_SEEDS[0], **EXPLAINER_PARAMS)
+    rows: list[dict[str, Any]] = []
+    for fold_number in folds:
+        detector, _, alert_idx, score_of = _fit_and_alerts(config, params, data, all_folds[fold_number])
+        for position in select_extra_false(alert_idx, data.y, fold_number, max_per_fold):
+            row = _alert_row(
+                detector, data, explainer, patterns, int(position), False, score_of[int(position)], (SEED,)
+            )
+            rows.append({**row, "fold": int(fold_number)})
+    alerts = pd.DataFrame(rows, columns=[*ALERT_COLUMNS, "fold"])
+    alerts.to_parquet(output / "alertas_material.parquet", index=False)
+    return alerts
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Evaluación técnica de H3 (GNNExplainer sobre GAT G3).")
     parser.add_argument("--scenario", type=Path, default=DEFAULT_SCENARIO)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--device", default="cuda")
+    parser.add_argument(
+        "--extra-false",
+        action="store_true",
+        help="solo agrega alertas falsas de las particiones 1 a 4 (alertas_material.parquet)",
+    )
     args = parser.parse_args(argv)
+    if args.extra_false:
+        alerts = run_extra_false(args.output, args.scenario, args.device)
+        print(
+            f"{len(alerts)} alertas falsas adicionales escritas en {args.output / 'alertas_material.parquet'}"
+        )
+        return
     summary = run_h3_technical(args.output, args.device, args.scenario)
     decision = "se cumple" if summary["criterion"]["met"] else "no se cumple"
     print(f"H3 técnico {decision}. Escrito en {args.output}")
