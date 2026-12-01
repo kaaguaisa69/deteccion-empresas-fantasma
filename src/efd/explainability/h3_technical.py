@@ -417,13 +417,13 @@ def _sample(candidates: np.ndarray, rng: np.random.Generator, size: int) -> np.n
 
 
 def _fit_and_alerts(
-    config: ExperimentConfig, params: Mapping[str, Any], data: ExperimentData, fold: Any
+    config: ExperimentConfig, params: Mapping[str, Any], data: ExperimentData, fold: Any, seed: int = SEED
 ) -> tuple[HeteroGNNDetector, float, np.ndarray, dict[int, float]]:
     """Entrena el GAT en la partición, elige el umbral en validación y devuelve las alertas de prueba.
 
     Devuelve ``(detector, umbral, posiciones de las alertas, puntuación por posición de prueba)``.
     """
-    detector = create_detector(config.model_name, seed=SEED, **params)
+    detector = create_detector(config.model_name, seed=seed, **params)
     detector.fit(data, fold.train_idx, fold.val_idx)
     threshold_params = dict(config.threshold)
     policy = create_threshold_policy(threshold_params.pop("strategy"), **threshold_params)
@@ -531,12 +531,12 @@ def run_h3_technical(
 
 
 def select_extra_false(
-    alert_idx: np.ndarray, y: np.ndarray, fold: int, max_per_fold: int = MAX_FALSE_PER_FOLD
+    alert_idx: np.ndarray, y: np.ndarray, fold: int, max_per_fold: int = MAX_FALSE_PER_FOLD, seed: int = SEED
 ) -> np.ndarray:
     """Alertas falsas de una partición: todas si hay ``max_per_fold`` o menos, si no al azar con ``42 + fold``."""
     alert_idx = np.asarray(alert_idx)
     candidates = alert_idx[y[alert_idx] == 0]
-    return _sample(candidates, np.random.default_rng(SEED + fold), max_per_fold)
+    return _sample(candidates, np.random.default_rng(seed + fold), max_per_fold)
 
 
 def run_extra_false(
@@ -545,32 +545,49 @@ def run_extra_false(
     device: str = "cuda",
     folds: Sequence[int] = EXTRA_FOLDS,
     max_per_fold: int = MAX_FALSE_PER_FOLD,
+    extra_seeds: Sequence[int] = (),
 ) -> pd.DataFrame:
     """Agrega alertas falsas de otras particiones para el material de los contadores.
 
     Mismo GAT (combinación 0, semilla 42) entrenado en cada partición, con el umbral ``max_f1`` de su
-    validación; las falsas se explican solo con la semilla 42. Escribe ``alertas_material.parquet`` con el
+    validación; las falsas se explican solo con la semilla 42. Con ``extra_seeds`` se entrena además el GAT
+    con esas semillas de entrenamiento en las particiones 0 a ``n_splits - 1`` de cada una (columna
+    ``train_seed``). Escribe ``alertas_material.parquet`` con el
     esquema de ``alertas.parquet`` más la columna ``fold``; no toca ``h3_tecnico.*`` ni ``alertas.parquet``.
     """
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     config = ExperimentConfig.load(CONFIGS_DIR / CONFIG_NAME)
     params = {**config.model_params, **config.model_grid[COMBINATION], "device": device}
-    assembled = assemble_experiment_data(
-        load_scenario(Path(scenario)), config.feature_set, config.feature_params, SEED, True
-    )
-    data, patterns = assembled.data, assembled.patterns
-    all_folds = stratified_folds(data.y, config.n_splits, config.val_size, SEED)
     explainer = GNNExplainerAdapter(seed=EXPLAINER_SEEDS[0], **EXPLAINER_PARAMS)
+    runs = [(SEED, fold_number) for fold_number in folds]
+    runs += [
+        (train_seed, fold_number) for train_seed in extra_seeds for fold_number in range(config.n_splits)
+    ]
     rows: list[dict[str, Any]] = []
-    for fold_number in folds:
-        detector, _, alert_idx, score_of = _fit_and_alerts(config, params, data, all_folds[fold_number])
-        for position in select_extra_false(alert_idx, data.y, fold_number, max_per_fold):
-            row = _alert_row(
-                detector, data, explainer, patterns, int(position), False, score_of[int(position)], (SEED,)
+    for train_seed in dict.fromkeys(seed for seed, _ in runs):
+        assembled = assemble_experiment_data(
+            load_scenario(Path(scenario)), config.feature_set, config.feature_params, train_seed, True
+        )
+        data, patterns = assembled.data, assembled.patterns
+        all_folds = stratified_folds(data.y, config.n_splits, config.val_size, train_seed)
+        for _, fold_number in (run for run in runs if run[0] == train_seed):
+            detector, _, alert_idx, score_of = _fit_and_alerts(
+                config, params, data, all_folds[fold_number], train_seed
             )
-            rows.append({**row, "fold": int(fold_number)})
-    alerts = pd.DataFrame(rows, columns=[*ALERT_COLUMNS, "fold"])
+            for position in select_extra_false(alert_idx, data.y, fold_number, max_per_fold, train_seed):
+                row = _alert_row(
+                    detector,
+                    data,
+                    explainer,
+                    patterns,
+                    int(position),
+                    False,
+                    score_of[int(position)],
+                    (SEED,),
+                )
+                rows.append({**row, "fold": int(fold_number), "train_seed": int(train_seed)})
+    alerts = pd.DataFrame(rows, columns=[*ALERT_COLUMNS, "fold", "train_seed"])
     alerts.to_parquet(output / "alertas_material.parquet", index=False)
     return alerts
 
@@ -585,9 +602,16 @@ def main(argv: Sequence[str] | None = None) -> None:
         action="store_true",
         help="solo agrega alertas falsas de las particiones 1 a 4 (alertas_material.parquet)",
     )
+    parser.add_argument(
+        "--extra-seeds",
+        type=int,
+        nargs="*",
+        default=[],
+        help="con --extra-false, semillas de entrenamiento adicionales (todas sus particiones)",
+    )
     args = parser.parse_args(argv)
     if args.extra_false:
-        alerts = run_extra_false(args.output, args.scenario, args.device)
+        alerts = run_extra_false(args.output, args.scenario, args.device, extra_seeds=args.extra_seeds)
         print(
             f"{len(alerts)} alertas falsas adicionales escritas en {args.output / 'alertas_material.parquet'}"
         )

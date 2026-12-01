@@ -276,7 +276,7 @@ def test_run_extra_false_writes_only_material_file(written_dir: Path, tmp_path: 
     alerts = h3_technical.run_extra_false(tmp_path, written_dir, device="cpu", folds=(1, 2), max_per_fold=2)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["alertas_material.parquet"]
     read = pd.read_parquet(tmp_path / "alertas_material.parquet")
-    assert list(read.columns) == [*h3_technical.ALERT_COLUMNS, "fold"]
+    assert list(read.columns) == [*h3_technical.ALERT_COLUMNS, "fold", "train_seed"]
     assert len(read) == len(alerts) and set(read["fold"]) <= {1, 2}
     assert (read["pattern"] == "legitimo").all() and not read["is_true"].any()
     assert read.groupby("fold").size().max() <= 2
@@ -292,7 +292,7 @@ def test_main_extra_false_does_not_run_main_evaluation(
 
     seen = {}
 
-    def fake_extra(output, scenario, device):
+    def fake_extra(output, scenario, device, extra_seeds=()):
         seen.update(output=output, device=device)
         return pd.DataFrame({"node_id": ["a"]})
 
