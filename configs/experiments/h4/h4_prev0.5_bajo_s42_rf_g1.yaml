@@ -1,0 +1,39 @@
+experiment:
+  name: h4_prev0.5_bajo_s42_rf_g1
+  scenario: data/synthetic/prev0.5_bajo_s42
+  feature_set: G1
+  seeds:
+  - 42
+  - 43
+  - 44
+model:
+  name: random_forest
+  params:
+    n_estimators: 500
+    n_jobs: -1
+    max_features: sqrt
+    min_samples_leaf: 5
+    class_weight: balanced_subsample
+features:
+  transactional:
+    round_multiple: 100
+splits:
+  n_splits: 5
+  val_size: 0.2
+threshold:
+  strategy: max_f1
+evaluation:
+  metrics:
+  - auc_pr
+  - auc_roc
+  - f1
+  - precision
+  - recall
+  - fpr
+  precision_at_k:
+  - 100
+  - 200
+  - 400
+  subpopulations:
+    sin_p1:
+    - isolated_emitter

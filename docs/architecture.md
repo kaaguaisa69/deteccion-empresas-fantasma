@@ -175,6 +175,23 @@ favor de G3.
 **Limitación:** las 15 mediciones no son independientes porque las particiones comparten datos de
 entrenamiento (Demšar, 2006); los valores p son orientativos. El informe se escribe en `results/analisis/`.
 
+## Análisis de sensibilidad (H4)
+
+`python -m efd.experiments.analysis_h4` lee las 63 corridas `h4_<escenario>_<clave>` (nueve escenarios de
+prevalencia 0,5 / 1 / 2 % × camuflaje bajo / medio / alto, siete modelos con combinaciones fijas, sin
+reajustar) y las siete `h4rep_prev1_medio_s42_<clave>`, repetición del escenario base. Se detiene si las siete
+corridas de un escenario no comparten particiones. H4 se cumple solo si se cumplen tres condiciones:
+
+- (a) reproducibilidad: el escenario base corrido dos veces da el mismo AUC-PR sin P1 en las 15 mediciones y
+  las mismas puntuaciones (`predictions.parquet`) bit a bit; el informe nombra los modelos que difieren;
+- (b) estabilidad: en los seis escenarios de prevalencia 1 % y 2 %, la desviación estándar muestral de las 15
+  mediciones es de 0.05 o menos para los siete modelos (los de 0,5 % se reportan sin umbral);
+- (c) consistencia: en al menos 8 de 9 escenarios, XGBoost G2 y GAT G3 superan a XGBoost G1 en media.
+
+Se informa además, sin que sea criterio, GAT G3 contra XGBoost G1 por escenario (reducción del error y
+Wilcoxon bilateral con Holm, m = 9). **Limitación:** los escenarios comparten generador y no son
+independientes; la prueba de signos es orientativa. El informe se escribe en `results/analisis/analisis_h4.{md,json}`.
+
 ## Simplicidad
 
 - Sin bases de datos ni servicios externos: los datos se generan y se guardan en `data/`; los resultados,
