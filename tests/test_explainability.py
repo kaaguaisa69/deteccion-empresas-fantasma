@@ -34,11 +34,9 @@ def test_explain_rejects_misaligned_attributions(small_data: ExperimentData) -> 
 
 
 @pytest.mark.parametrize("name", ["shap", "gnn_explainer"])
-def test_concrete_explainers_are_registered(name: str, small_data: ExperimentData) -> None:
+def test_concrete_explainers_are_registered(name: str) -> None:
     assert name in EXPLAINERS
-    explainer = create_explainer(name, seed=0)
-    with pytest.raises(NotImplementedError):
-        explainer.explain(None, small_data, [0])  # type: ignore[arg-type]
+    assert isinstance(create_explainer(name, seed=0), BaseExplainer)
 
 
 def test_explanation_accepts_edge_attributions() -> None:

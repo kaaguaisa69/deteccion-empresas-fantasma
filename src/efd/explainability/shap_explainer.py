@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+import pandas as pd
+import shap
 
 from efd.data import ExperimentData
 from efd.explainability.base import BaseExplainer, Explanation
@@ -31,5 +33,18 @@ class ShapExplainer(BaseExplainer):
         self.params = params
 
     def _explain(self, detector: BaseDetector, data: ExperimentData, idx: np.ndarray) -> Explanation:
-        """Calcula los valores SHAP de las filas ``idx`` de la vista tabular."""
-        raise NotImplementedError
+        """Calcula los valores SHAP de las filas ``idx`` de la vista tabular.
+
+        Raises:
+            TypeError: si el detector no expone un ``model`` de árboles entrenado.
+        """
+        model = getattr(detector, "model", None)
+        if model is None:
+            raise TypeError("ShapExplainer requiere un detector de árboles entrenado (atributo 'model').")
+        X, _ = data.tabular(idx)
+        explainer = shap.TreeExplainer(model, **self.params)
+        values = np.asarray(explainer.shap_values(X))
+        if values.ndim == 3:  # una salida por clase (bosques aleatorios): se toma la positiva
+            values = values[:, :, 1] if values.shape[0] == len(X) else values[1]
+        attributions = pd.DataFrame(values, index=data.node_ids[idx], columns=X.columns)
+        return Explanation(feature_attributions=attributions, edge_attributions=None)
