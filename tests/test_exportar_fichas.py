@@ -298,7 +298,18 @@ def test_main_writes_files(tmp_path, network, monkeypatch):
     scenario.feature_context = lambda seed: CONTEXT
     monkeypatch.setattr(ef, "load_scenario", lambda path: scenario)
     out = tmp_path / "salida"
-    ef.main(["--scenario", str(tmp_path), "--alertas", str(alertas_path), "--output", str(out)])
+    ef.main(
+        [
+            "--scenario",
+            str(tmp_path),
+            "--alertas",
+            str(alertas_path),
+            "--alertas-extra",
+            str(tmp_path / "no_existe.parquet"),
+            "--output",
+            str(out),
+        ]
+    )
     fichas = json.loads((out / "fichas.json").read_text(encoding="utf-8"))
     clave = json.loads((out / "clave_fichas.json").read_text(encoding="utf-8"))
     assert len(fichas["alertas"]) == 12 and len(clave) == 12
