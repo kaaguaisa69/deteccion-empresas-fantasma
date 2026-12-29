@@ -16,10 +16,11 @@ GNN que aprenden directamente de la estructura del grafo de facturación.
 | Grupo | Modelos | Información usada |
 |-------|---------|-------------------|
 | G1 | Random Forest, XGBoost | Variables transaccionales por empresa |
-| G2 | Random Forest, XGBoost | Variables transaccionales + métricas estructurales (grado, PageRank, clustering, comunidad) |
-| G3 | GraphSAGE, GAT | Grafo de facturación con variables de nodo |
+| G2 | Random Forest, XGBoost | Variables transaccionales + 9 métricas estructurales (PageRank, clustering, triángulos, número de núcleo, tamaño y densidad de la comunidad, reciprocidad, componente fuertemente conexa, representante compartido) |
+| G3 | GraphSAGE, GAT | Grafo heterogéneo de facturación y representación, con las variables de G1 como atributos de nodo |
+| Control | MLP | Variables de G1, sin red |
 
-Los tres grupos se entrenan y evalúan sobre exactamente las mismas particiones de empresas.
+Los grupos se entrenan y evalúan sobre exactamente las mismas particiones de empresas.
 
 **Métrica principal:** AUC-PR (average precision).
 **Métricas complementarias:** F1, precisión, exhaustividad (recall), tasa de falsos positivos (FPR),
@@ -40,9 +41,11 @@ src/efd/
   features/           variables tabulares (G1) y estructurales (G2)
   models/             interfaz BaseDetector, registro e implementaciones
   evaluation/         particiones, métricas y política de umbral
-  explainability/     SHAP (G1/G2) y GNNExplainer (G3)
+  explainability/     SHAP (G1/G2) y GNNExplainer (G3), y evaluación técnica de las explicaciones
+  elliptic*.py        validación externa con el conjunto Elliptic
   experiments/        orquestador y registro de ejecuciones
 results/runs/         una carpeta por ejecución (excluida de git)
+scripts/              utilidades de apoyo (configuraciones de sensibilidad, mediciones)
 tests/                pruebas con pytest
 docs/architecture.md  decisiones de diseño y su justificación
 docs/generator_design.md  diseño de la red sintética de facturación
@@ -120,11 +123,68 @@ variables y la forma de evaluar están descritas en [docs/features_design.md](do
 
 ### Estado de la implementación
 
-Implementado y probado: los contratos (`ExperimentData`, `InvoiceNetwork`, `BaseDetector`,
-`BaseExplainer`), los registros por nombre, las métricas, las particiones, la política de umbral, el
-generador de la red sintética, las variables de G1 y G2, la vista de grafo para G3, los modelos Random
-Forest y XGBoost y el orquestador. Los modelos GraphSAGE y GAT y los explicadores SHAP y GNNExplainer
-tienen definidas sus interfaces y lanzan `NotImplementedError`.
+Todo está implementado y probado con `pytest`:
+
+- los contratos (`ExperimentData`, `InvoiceNetwork`, `BaseDetector`, `BaseExplainer`) y los registros por nombre;
+- el generador de la red sintética, las variables de G1 y G2 y la vista de grafo heterogénea para G3;
+- los modelos Random Forest, XGBoost, MLP, GraphSAGE y GAT (`src/efd/models/`);
+- las métricas, las particiones, la política de umbral, el ajuste de hiperparámetros y el orquestador;
+- los explicadores SHAP y GNNExplainer, con la evaluación técnica de las explicaciones;
+- la validación externa sobre Elliptic y los análisis estadísticos (Friedman, Wilcoxon con corrección de Holm).
+
+## Reproducción
+
+El entorno de referencia es Python 3.13.14 con numpy 2.5.3, pandas 3.0.6, scikit-learn 1.9.1, XGBoost 3.2.0,
+PyTorch 2.15.0, PyTorch Geometric 2.8.1, NetworkX 3.7 y SHAP 0.51.0 (versiones exactas en `requirements.txt`).
+Las corridas con GPU usan `requirements-gpu.txt`, que solo cambia la versión de PyTorch (`2.15.0+cu132`). Los
+escenarios sintéticos solo se reproducen con estas versiones.
+
+Cada corrida guarda en `run_info.json` el commit con que se ejecutó. Las siete corridas del escenario base
+(`*_v2_ajuste`) se ejecutaron con el commit `188ce6e597e62a3a37354443d3b9ca63f86bf148`; las 63 del análisis de
+sensibilidad, con `eb952b2df4a3e091e37100086662e091e398124e`; y las 21 de Elliptic, con
+`77ca66e5258bdb56d650d03da52b1c981cf9d142`.
+
+Desde la raíz del repositorio, con el entorno de referencia activado:
+
+1. Instalar y comprobar el código:
+
+   ```bash
+   pip install -r requirements.txt
+   pip install -e . --no-deps
+   pytest
+   ```
+
+2. Generar el escenario base (`data/synthetic/prev1_medio_s42`) y los ocho escenarios del análisis de
+   sensibilidad:
+
+   ```bash
+   python -m efd.generation --config configs/generator.yaml
+   python -m efd.generation --config configs/generator_h4/<escenario>.yaml
+   ```
+
+3. Ejecutar las corridas. Cada modelo tiene su configuración en `configs/experiments/` (escenario base) y en
+   `configs/experiments/h4/` (sensibilidad); las redes neuronales de la sensibilidad se ejecutan con el entorno de
+   GPU:
+
+   ```bash
+   python -m efd.experiments --config configs/experiments/<experimento>.yaml
+   ```
+
+4. Ejecutar la validación externa (requiere los archivos del conjunto Elliptic en `data/elliptic/`), la
+   explicabilidad y los análisis estadísticos, que escriben sus informes en `results/`:
+
+   ```bash
+   python -m efd.elliptic_experiment --model "<modelo>" --device cpu
+   python -m efd.explainability.shap_run
+   python -m efd.explainability.h3_technical
+   python -m efd.experiments.analysis
+   python -m efd.experiments.analysis_h
+   python -m efd.experiments.analysis_h4
+   python -m efd.elliptic_analysis
+   ```
+
+   Los valores de `--model` son `RF G1`, `XGBoost G1`, `MLP G1`, `RF G2`, `XGBoost G2`, `GraphSAGE G3` y
+   `GAT G3`. Los datos y los informes de `results/` no se versionan.
 
 ## Arquitectura
 
